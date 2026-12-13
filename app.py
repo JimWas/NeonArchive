@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from scraper import Mirror, Options
+from vbulletin import ForumArchive, ForumOptions
 
 
 class Matrix(QWidget):
@@ -47,14 +48,18 @@ class Worker(QThread):
     finished_report = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, options):
+    def __init__(self, options, forum=False):
         super().__init__()
         self.options = options
+        self.forum = forum
         self.cancel_event = threading.Event()
 
     def run(self):
         try:
-            report = Mirror(self.options, self.update.emit, self.cancel_event).run()
+            if self.forum:
+                report = ForumArchive(self.options, self.update.emit, self.cancel_event).run()
+            else:
+                report = Mirror(self.options, self.update.emit, self.cancel_event).run()
             self.finished_report.emit(report)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -66,8 +71,8 @@ class Window(QMainWindow):
         self.worker = None
         self.last_output = None
         self.setWindowTitle('NEON ARCHIVE / Website Recovery System')
-        self.resize(1180, 880)
-        self.setMinimumSize(920, 760)
+        self.resize(1180, 1000)
+        self.setMinimumSize(1000, 900)
         font_path = Path(__file__).with_name('Nasalization.otf')
         font_id = QFontDatabase.addApplicationFont(str(font_path))
         families = QFontDatabase.applicationFontFamilies(font_id)
@@ -100,6 +105,20 @@ class Window(QMainWindow):
         self.url.setPlaceholderText('https://example.com')
         self.url.setAccessibleName('Website URL')
         form.addWidget(self.url)
+        self.forum_mode = QCheckBox('vBulletin forum archive  /  threads, posts & attachments')
+        self.forum_mode.setAccessibleName('Archive a vBulletin forum')
+        form.addWidget(self.forum_mode)
+        cookie_row = QHBoxLayout()
+        default_cookies = Path.home() / 'Downloads' / 'BB8Builders.json'
+        self.cookies = QLineEdit(str(default_cookies) if default_cookies.exists() else '')
+        self.cookies.setPlaceholderText('/path/to/cookies.json (exported while logged in)')
+        self.cookies.setAccessibleName('Forum login cookies file')
+        self.cookies_browse = QPushButton('COOKIES')
+        self.cookies_browse.clicked.connect(self.browse_cookies)
+        cookie_row.addWidget(self.cookies, 1)
+        cookie_row.addWidget(self.cookies_browse)
+        form.addWidget(self.label('LOGIN COOKIES  /  REQUIRED FOR MEMBERS-ONLY FORUMS', 'small'))
+        form.addLayout(cookie_row)
         output_row = QHBoxLayout()
         self.output = QLineEdit(str(Path.home() / 'Downloads' / 'Neon Archives'))
         self.output.setAccessibleName('Download destination')
@@ -107,7 +126,8 @@ class Window(QMainWindow):
         browse.clicked.connect(self.browse)
         output_row.addWidget(self.output, 1)
         output_row.addWidget(browse)
-        form.addWidget(self.label('ARCHIVE DESTINATION  /  A NEW FOLDER IS CREATED FOR EACH RUN', 'small'))
+        self.dest_label = self.label('ARCHIVE DESTINATION  /  A NEW FOLDER IS CREATED FOR EACH RUN', 'small')
+        form.addWidget(self.dest_label)
         form.addLayout(output_row)
         controls = QHBoxLayout()
         self.limit = QSpinBox()
@@ -126,6 +146,14 @@ class Window(QMainWindow):
         controls.addSpacing(20)
         controls.addWidget(self.label('REQUEST DELAY', 'small'))
         controls.addWidget(self.delay)
+        controls.addSpacing(20)
+        self.thread_limit = QSpinBox()
+        self.thread_limit.setRange(0, 1000000)
+        self.thread_limit.setValue(0)
+        self.thread_limit.setSuffix(' threads (0 = all)')
+        self.thread_limit.setAccessibleName('Maximum threads')
+        controls.addWidget(self.label('THREAD LIMIT', 'small'))
+        controls.addWidget(self.thread_limit)
         controls.addStretch()
         form.addLayout(controls)
         checks = QHBoxLayout()
@@ -140,11 +168,14 @@ class Window(QMainWindow):
         actions = QHBoxLayout()
         self.start_button = QPushButton('▶  INITIATE ARCHIVE')
         self.start_button.setObjectName('primary')
+        self.start_button.setMinimumHeight(44)
         self.start_button.clicked.connect(self.start)
         self.stop_button = QPushButton('■  ABORT')
+        self.stop_button.setMinimumHeight(44)
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop)
         self.open_button = QPushButton('↗  OPEN OFFLINE SITE')
+        self.open_button.setMinimumHeight(44)
         self.open_button.setEnabled(False)
         self.open_button.clicked.connect(self.open_site)
         actions.addWidget(self.start_button, 2)
@@ -154,7 +185,7 @@ class Window(QMainWindow):
         layout.addWidget(panel)
         cards = QHBoxLayout()
         self.counters = {}
-        for key, name in [('pages', 'PAGES CAPTURED'), ('assets', 'SUPPORT FILES'), ('bytes', 'DATA TRANSFERRED'), ('errors', 'SKIPPED / ERRORS')]:
+        for key, name in [('pages', 'PAGES / THREADS'), ('posts', 'POSTS'), ('assets', 'FILES SAVED'), ('bytes', 'DATA TRANSFERRED'), ('errors', 'SKIPPED / ERRORS')]:
             card = QFrame()
             card.setObjectName('card')
             box = QVBoxLayout(card)
@@ -185,8 +216,12 @@ class Window(QMainWindow):
         self.log.setFont(QFont('Menlo', 11))
         layout.addWidget(self.log, 1)
         self.log_line('NEON ARCHIVE online. Enter a target URL to begin.')
-        layout.addWidget(self.label('SAME-HOST CRAWL  •  OFFLINE LINK REPAIR  •  HTML / CSS / JS / MEDIA    //    PUBLIC WEB FILES ONLY', 'footer'))
-        self.inputs = [self.url, self.output, browse, self.limit, self.delay, self.robots, self.external]
+        layout.addWidget(self.label('SAME-HOST MIRROR  •  AUTHENTICATED FORUM CRAWL  •  POSTS / ATTACHMENTS  •  OFFLINE INDEXES    //    RESPECT THE SITE AND YOUR MEMBERSHIP', 'footer'))
+        self.inputs = [self.url, self.output, browse, self.limit, self.delay, self.robots,
+                       self.external, self.forum_mode, self.cookies, self.cookies_browse,
+                       self.thread_limit]
+        self.forum_mode.toggled.connect(self.mode_changed)
+        self.mode_changed(False)
         self.setStyleSheet('''
             QMainWindow, QWidget { background: #070d16; color: #d8e7f0; font-size: 12px; }
             QLabel { background: transparent; }
@@ -231,6 +266,26 @@ class Window(QMainWindow):
         if path:
             self.output.setText(path)
 
+    def browse_cookies(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, 'Choose exported cookies file', str(Path.home() / 'Downloads'),
+            'Cookies (*.json *.txt);;All files (*)')
+        if path:
+            self.cookies.setText(path)
+
+    def mode_changed(self, enabled):
+        self.cookies.setEnabled(enabled)
+        self.cookies_browse.setEnabled(enabled)
+        self.thread_limit.setEnabled(enabled)
+        self.limit.setEnabled(not enabled)
+        self.robots.setEnabled(not enabled)
+        self.url.setPlaceholderText('https://site.example/forum/' if enabled else 'https://example.com')
+        self.external.setText('Download external post images' if enabled else 'Include CDN / external assets')
+        self.start_button.setText('▶  INITIATE FORUM ARCHIVE' if enabled else '▶  INITIATE ARCHIVE')
+        self.dest_label.setText(
+            'ARCHIVE DESTINATION  /  FORUM MODE RESUMES IN A STABLE <HOST>-FORUM-ARCHIVE FOLDER'
+            if enabled else 'ARCHIVE DESTINATION  /  A NEW FOLDER IS CREATED FOR EACH RUN')
+
     def log_line(self, text):
         self.log.append('')
         cursor = self.log.textCursor()
@@ -252,11 +307,31 @@ class Window(QMainWindow):
             return
         from urllib.parse import urlsplit
         host = urlsplit(normalized).hostname
-        folder = Path(self.output.text()).expanduser() / f'{host}-{datetime.now():%Y%m%d-%H%M%S-%f}'
+        forum = self.forum_mode.isChecked()
+        if forum:
+            cookies_path = Path(self.cookies.text().strip()).expanduser()
+            if not self.cookies.text().strip() or not cookies_path.exists():
+                QMessageBox.warning(
+                    self, 'Cookies required',
+                    'Choose the cookies file exported from your logged-in browser session.')
+                return
+            # A stable folder makes the multi-hour forum crawl resumable.
+            folder = Path(self.output.text()).expanduser() / f'{host}-forum-archive'
+        else:
+            folder = Path(self.output.text()).expanduser() / f'{host}-{datetime.now():%Y%m%d-%H%M%S-%f}'
         self.last_output = folder
         self.url.setText(normalized)
-        options = Options(normalized, folder, self.limit.value(), self.delay.value(), self.external.isChecked(), self.robots.isChecked())
-        self.worker = Worker(options)
+        if forum:
+            options = ForumOptions(
+                url=normalized, output=folder, cookies=cookies_path,
+                delay=self.delay.value(), thread_limit=self.thread_limit.value(),
+                download_images=self.external.isChecked(),
+                external_images=self.external.isChecked(), resume=True,
+            )
+        else:
+            options = Options(normalized, folder, self.limit.value(), self.delay.value(),
+                              self.external.isChecked(), self.robots.isChecked())
+        self.worker = Worker(options, forum=forum)
         self.worker.update.connect(self.on_update)
         self.worker.finished_report.connect(self.completed)
         self.worker.failed.connect(self.failed)
@@ -268,9 +343,12 @@ class Window(QMainWindow):
         self.open_button.setEnabled(False)
         self.progress.setRange(0, 0)
         self.status.setText('●  ARCHIVING')
-        self.on_update('stats', dict(pages=0, assets=0, bytes=0, errors=0, pending=1))
+        self.on_update('stats', dict(pages=0, posts=0, assets=0, bytes=0, errors=0, pending=1))
         self.log_line(f'MISSION START  {normalized}')
         self.log_line(f'DESTINATION    {folder}')
+        if forum:
+            self.log_line('FORUM MODE  threads, posts, quotes, signatures, attachments and external images')
+            self.log_line(f'THREAD LIMIT  {self.thread_limit.value() or "all"}')
         self.worker.start()
 
     def on_update(self, kind, payload):
@@ -278,8 +356,11 @@ class Window(QMainWindow):
             self.log_line(payload)
         elif kind == 'stats':
             for key, label in self.counters.items():
-                label.setText(f'{payload[key] / 1048576:.1f} MB' if key == 'bytes' else f'{payload[key]:03d}')
-            self.queue_label.setText(f'{payload["pending"]} REQUESTS QUEUED')
+                value = payload.get(key, 0)
+                label.setText(f'{value / 1048576:.1f} MB' if key == 'bytes' else f'{value:03d}')
+            pending = payload.get('pending', 0)
+            self.queue_label.setText(f'{pending} REQUESTS QUEUED' if not self.forum_mode.isChecked()
+                                     else f'{pending} THREADS REMAINING')
 
     def stop(self):
         if self.worker:
@@ -291,6 +372,7 @@ class Window(QMainWindow):
     def thread_finished(self):
         for widget in self.inputs:
             widget.setEnabled(True)
+        self.mode_changed(self.forum_mode.isChecked())
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         self.progress.setRange(0, 1)
@@ -299,6 +381,16 @@ class Window(QMainWindow):
         self.worker = None
 
     def completed(self, report):
+        if 'threads_archived' in report:
+            self.status.setText('●  CANCELLED' if report['cancelled'] else
+                                '●  ARCHIVE COMPLETE' if report['threads_archived'] else '●  NO THREADS SAVED')
+            self.queue_label.setText('PARTIAL ARCHIVE' if report['cancelled'] else 'MISSION FINISHED')
+            self.open_button.setEnabled((self.last_output / 'index.html').exists())
+            self.log_line(
+                f'FINISHED  {report["threads_archived"]}/{report["threads_discovered"]} threads / '
+                f'{report["posts"]} posts / {report["attachments"]} attachments / '
+                f'{report["errors_total"]} skipped. Report: manifest.json')
+            return
         self.status.setText('●  CANCELLED' if report['cancelled'] else '●  ARCHIVE COMPLETE' if report['pages'] else '●  NO PAGES SAVED')
         self.queue_label.setText('PARTIAL ARCHIVE' if report['cancelled'] else 'MISSION FINISHED')
         self.open_button.setEnabled((self.last_output / 'index.html').exists())

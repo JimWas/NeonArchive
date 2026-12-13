@@ -6,6 +6,8 @@ This guide describes the implementation in `app.py` and `scraper.py`. Start with
 
 - `app.py`: Qt application entry point, window, animation, worker thread, and UI styling.
 - `scraper.py`: GUI-independent HTTP crawling, discovery, saving, rewriting, and reporting.
+- `vbulletin.py`: authenticated vBulletin 4 forum discovery, thread/post parsing, attachment and image storage, offline rendering, resume state, and CLI.
+- `Archive BB8 Forum.command`: macOS launcher for a headless BB-8 Builders forum archive.
 - `requirements.txt`: compatible dependency ranges, not a reproducible dependency lock.
 - `Launch.command`: zsh launcher for macOS that bootstraps `.venv` and runs the GUI.
 - `Nasalization.otf`: supplied display font, loaded relative to `app.py`.
@@ -13,7 +15,7 @@ This guide describes the implementation in `app.py` and `scraper.py`. Start with
 - `preview.png`: saved interface preview; not required at runtime.
 - `.gitignore`: excludes the virtual environment, Python caches, and macOS metadata.
 
-There is currently no build configuration, CLI argument parser, installer, CI configuration, database, resume store, or application settings file.
+There is currently no build configuration, installer, CI configuration, database, or application settings file. `vbulletin.py` has a CLI argument parser and JSONL resume state; the mirror mode does not.
 
 ## Architecture and lifecycle
 
@@ -47,6 +49,24 @@ A `Mirror` is intended for one run. `run()`:
 7. Closes the Requests session in `finally`.
 
 Fatal setup or finalization errors propagate to `Worker.failed`. A manifest is not guaranteed if the run fails before report creation. A successful return can contain errors or zero saved pages; inspect the report rather than assuming completeness.
+
+### Forum archiver layer
+
+`ForumArchive` is a second, GUI-independent crawler that targets vBulletin 4 boards. `app.py` selects it when the **vBulletin forum archive** checkbox is enabled; the CLI runs it directly.
+
+The lifecycle is:
+
+1. `prepare()` creates the archive directories, loads the cookie file into a domain-scoped cookie jar, and reads `state/threads.jsonl`, `state/attachments.jsonl`, and `state/media.jsonl` for resume.
+2. `login()` fetches `forum.php` and requires a logout link, proving the cookies represent a logged-in member session.
+3. `discover()` reads the forum tree, then walks each forum's `forumdisplay.php` pages and collects every `threadbit`. It writes `state/forums.json` and `state/threads_index.json`.
+4. `archive()` walks `showthread.php` pages, parses each `postcontainer`, downloads attachments and external post images, rewrites links, and writes one consolidated HTML page and JSON file per thread. Completed threads are appended immediately to `state/threads.jsonl`.
+5. `write_indexes()` renders forum, all-thread, and root indexes, then writes `manifest.json` and `README.txt`.
+
+Cookies are built as `http.cookiejar.Cookie` objects with their original domains and paths, so Requests sends them only to the forum host. They are never logged or written into the archive. Session-like query parameters (`s`, `securitytoken`, `logouthash`) are stripped from archived links.
+
+Requests are sequential and paced by `ForumOptions.delay`. Transient HTTP failures, 429 responses, and network errors are retried with exponential backoff. Redirects are followed manually so a page cannot leave the forum host. A response body limit and a disk/size guard protect the destination volume; when the guard trips, binary downloads stop but thread text continues to be saved.
+
+External post images use short one-attempt timeouts and a per-host failure circuit breaker: known image CDNs get several attempts, other hosts are skipped after two failures. This prevents a dead image host from stalling a thread indefinitely; skipped images keep their original online URLs.
 
 ## Core API
 
@@ -95,6 +115,32 @@ print(report["pages"], report["errors"])
 
 This is a synchronous call. To cancel while it runs, another thread must call `cancel.set()`. Use a fresh `Mirror` and a new output directory for every job; reusing a populated directory can leave stale files and is not a supported resume operation.
 
+### Forum API
+
+```python
+from pathlib import Path
+from threading import Event
+
+from vbulletin import ForumArchive, ForumOptions
+
+
+options = ForumOptions(
+    url="https://bb8builders.club/forum/",
+    output=Path("archives/bb8-forum"),
+    cookies=Path("BB8Builders.json"),
+    delay=0.25,
+    thread_limit=0,
+    forum_ids=(),
+    include_attachments=True,
+    download_images=True,
+)
+report = ForumArchive(options, event=print, cancel=Event()).run()
+```
+
+`ForumOptions` fields: `url` and `output` are required; `cookies` is a JSON/Netscape export; `delay` is the minimum request interval; `thread_limit` is a global cap (0 means all); `forum_ids` is an exact discovery allow-list; `include_attachments`, `download_images`, and `external_images` control binaries; `max_attachment_mb`, `max_media_mb`, `max_total_gb`, and `reserve_gb` bound disk use; `keep_raw` also saves original thread pages; `resume` reuses state. The CLI exposes the common fields.
+
+`ForumArchive.run()` returns the manifest dictionary and writes the same data to `manifest.json`. Fatal failures raise `ArchiveError` subclasses: `LoginError` for a missing/expired session, `FetchError` for HTTP failures, and `Cancelled` internally for cancellation. Per-thread and per-file failures are collected instead of aborting the run.
+
 ### Event contract
 
 The optional callback receives `(kind, payload)` synchronously on the thread calling `run()`:
@@ -102,7 +148,9 @@ The optional callback receives `(kind, payload)` synchronously on the thread cal
 - `log`: payload is a human-readable string, such as a saved URL, skip reason, or finalization message.
 - `stats`: payload is a dictionary with integer `pages`, `assets`, `bytes`, `pending`, and `errors` fields.
 
-Callbacks should be fast and should not raise exceptions. Stats are emitted after processed queue entries; they are not a per-chunk transfer stream or a guaranteed final snapshot on cancellation. The returned report is the final result.
+Forum mode emits the same event kinds. Its stats payload adds `phase` (`login`, `discover`, or `archive`), `forums`, `threads`, `threads_total`, `posts`, `attachments`, `media`, and `current`. It also supplies `pages` and `assets` aliases so the existing GUI counters work.
+
+Callbacks should be fast and should not raise exceptions. Stats are emitted after processed queue entries or threads; they are not a per-chunk transfer stream or a guaranteed final snapshot on cancellation. The returned report is the final result.
 
 ## URL discovery and scope
 
@@ -170,6 +218,35 @@ Rewriting runs after discovery so it can distinguish saved and missing targets:
 
 The archive is a functional adaptation, not an exact forensic copy. JavaScript and unsupported HTML attributes are not rewritten. Original unmodified HTML/CSS is not retained separately. A local server may be needed for module scripts, fetch requests, and other browser origin restrictions.
 
+### Forum archive storage
+
+```text
+<archive-folder>/
+  index.html
+  all-threads.html
+  README.txt
+  manifest.json
+  forums/<forum-id>-<slug>.html
+  threads/<forum-id>/<thread-id>-<slug>.html
+  threads/<forum-id>/<thread-id>-<slug>.json
+  attachments/<attachment-id>-<filename>
+  media/<url-hash>-<filename>
+  raw/<thread-id>/page-<n>.html      (only with keep_raw)
+  state/
+    forums.json
+    threads_index.json
+    threads.jsonl
+    attachments.jsonl
+    media.jsonl
+    errors.jsonl
+```
+
+Thread HTML is generated from parsed posts rather than copied from the live page. Scripts, event-handler attributes, forms, iframes, and unsafe URL schemes are removed. Links to other discovered threads and forums point at local files; profile, search, private-message, and unarchived links point at the live site. Attachments and external images are embedded with relative paths. The thread JSON contains the same posts with `content_html`, `content_text`, author metadata, and attachment records.
+
+`state/threads.jsonl` is the resume journal. A thread is marked complete only after its JSON and HTML are written. Attachments are cached by numeric attachment ID, external images by URL hash. Deleting a state line makes the next run re-check that item; deleting the state directory starts a fresh archive without removing existing files.
+
+`manifest.json` reports `forums`, `threads_discovered`, `threads_archived`, `posts`, `attachments`, `media`, `bytes`, `errors_total`, `media_errors`, `cancelled`, and `binary_disabled`. The `errors` array is capped at the last 500 records; `state/errors.jsonl` retains all of them. `bytes` includes responses fetched during the current run plus known resume attachment/media sizes; it is not a byte-exact accounting of historical page fetches.
+
 ### Manifest contract
 
 `run()` returns the same dictionary serialized to `manifest.json`:
@@ -188,14 +265,16 @@ Requested redirect aliases are held in memory but are not exported separately in
 
 Run `python -m unittest discover -s tests -v` in the activated environment. The suite uses temporary directories and a loopback-only HTTP server on an automatically assigned port. It does not require external websites.
 
-The four tests cover:
+The four mirror tests cover:
 
 - Crawl discovery and local link repair, query variants, same-host redirects, external redirect rejection, robots exclusions, nested CSS assets, UTF-8 text, and extensionless images.
 - Page-link limiting while continuing to save supporting files.
 - A pre-cancelled run writing a report when robots checking is disabled.
 - URL-hashed path containment, query-specific paths, and rejection of file URLs and embedded credentials.
 
-Coverage does not yet include all redirect-loop cases, robots setup failures, network timeouts, oversized responses, mid-transfer cancellation, malformed documents, external CDNs, or GUI worker lifecycle behavior.
+The forum tests in `tests/test_vbulletin.py` cover cookie filtering and host scoping, URL/ID parsing, forum/thread-list parsing, a full two-page thread archive with an attachment and external image, link/script sanitization, JSON output, and resume behavior. They use fixture HTML and a fake HTTP layer, so no forum login is needed.
+
+Coverage does not yet include all redirect-loop cases, robots setup failures, network timeouts, oversized responses, mid-transfer cancellation, malformed documents, external CDNs, vBulletin 3/5 markup, or GUI worker lifecycle behavior.
 
 For a quick GUI render check from the project folder:
 
@@ -248,3 +327,7 @@ Include `Nasalization.otf` as a runtime asset and test its location in the packa
 - **Abort seems slow:** a network operation may be waiting on its timeout, or link rewriting may still be running.
 - **Offline page still contacts the internet:** missing/unsupported links retain online destinations, and scripts can make their own requests. The archive is not an isolated browser environment.
 - **Local tests cannot bind a socket:** run them in an environment that permits loopback servers; this is an environment restriction rather than a crawler assertion failure.
+- **Forum login rejected:** export cookies again while the browser is logged in. `bb_userid` plus a current `bb_password`/session cookie are needed. Expired or logged-out cookies cannot be repaired by the archiver.
+- **Forum archive stops partway:** run the same command or GUI job again. Completed threads are in `state/threads.jsonl`; existing attachments are reused. A new timestamped destination would not resume.
+- **Some attachments say “not downloaded”:** the server returned HTML (permission/login), the file exceeded `max_attachment_mb`, or the disk/size guard stopped binaries. The original URL remains in the post.
+- **A forum is missing:** it was not visible to the account, or `--forums` excluded it. Run `--list-forums` and compare the printed IDs.

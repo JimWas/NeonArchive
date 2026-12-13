@@ -4,6 +4,24 @@ This log records changes present in this project. Dates describe local developme
 
 ## Unreleased
 
+### vBulletin forum archiver — 2026-12-13
+
+#### Added
+
+- `vbulletin.py`: authenticated vBulletin 4 crawler with forum/thread discovery, multi-page thread parsing, post/author/date/quote/signature/poll capture, attachment downloads, external post-image caching, and structured per-thread JSON.
+- Cookie-file support for browser JSON exports, Playwright storage state, Netscape cookies, and simple name/value JSON. Cookies are domain-scoped so they are never sent to external image hosts.
+- Self-contained offline thread pages plus forum, all-thread, and root indexes with client-side filtering; sanitized HTML and local link repair.
+- Resumable JSONL state, retry/backoff, manual redirect handling, vBulletin charset detection, disk/size guards, and session-expiry detection.
+- CLI (`python vbulletin.py`) with forum listing, per-forum filters, thread limits, raw-page retention, and headless operation.
+- **Archive BB8 Forum.command** macOS launcher for the BB-8 Builders Club forum.
+- GUI forum mode with cookies picker, stable resumable destination, thread limit, and forum-specific telemetry.
+- Fixture tests for cookies, parsers, full archive rendering, and resume.
+
+#### Changed
+
+- GUI window is taller to fit the forum controls; counters now show pages/threads, posts, files, bytes, and errors.
+- README and developer documentation cover forum mode, output layout, security, resume, and troubleshooting.
+
 ### Documentation — 2026-10-21
 
 - Expanded `README.md` with setup, usage, crawl scope, limitations, testing, and distribution notes.
