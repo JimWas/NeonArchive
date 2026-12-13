@@ -9,6 +9,8 @@ This guide describes the implementation in `app.py` and `scraper.py`. Start with
 - `vbulletin.py`: authenticated vBulletin 4 forum discovery, thread/post parsing, attachment and image storage, offline rendering, resume state, and CLI.
 - `Archive BB8 Forum.command`: macOS launcher for a headless BB-8 Builders forum archive.
 - `requirements.txt`: compatible dependency ranges, not a reproducible dependency lock.
+- `requirements-build.txt`: PyInstaller range for the macOS bundle.
+- `build_macos_app.sh`: reproducible PyInstaller build, ad-hoc signing, and zip output.
 - `Launch.command`: zsh launcher for macOS that bootstraps `.venv` and runs the GUI.
 - `Nasalization.otf`: supplied display font, loaded relative to `app.py`.
 - `tests/test_scraper.py`: standard-library unittest suite with a temporary local HTTP fixture.
@@ -316,7 +318,11 @@ Most layout and styles live in `Window.__init__()`. Object names select styleshe
 
 ### Add packaging or releases
 
-Include `Nasalization.otf` as a runtime asset and test its location in the packaged build. Establish software/font licensing, supported platforms, dependency pinning, version metadata, and automated checks before distributing a release. Record completed changes in the changelog. These are future development tasks, not features already implemented.
+`build_macos_app.sh` runs PyInstaller with `--windowed --add-data 'Nasalization.otf:.'`, producing `dist/Neon Archive.app`. `app.py` resolves the font through `resource_path()`, which checks `sys._MEIPASS` first and falls back to the source directory, so the same code works in a checkout and a bundle.
+
+The script applies an ad-hoc signature only. Gatekeeper still rejects an unsigned/not-notarized bundle downloaded from the internet; distribute only after Developer ID signing and notarization, or tell users to allow it explicitly. Build separately on Apple Silicon and Intel for native architectures. The cookie file and archives are never placed inside the bundle.
+
+Establish software/font licensing, supported platforms, dependency pinning, version metadata, and automated checks before distributing a release. Record completed changes in the changelog.
 
 ## Troubleshooting
 

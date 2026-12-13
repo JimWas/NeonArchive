@@ -19,6 +19,19 @@ On Windows, use `py -m venv .venv` and activate with `.venv\Scripts\activate.bat
 
 On macOS, double-click **Launch.command**. It changes to the project folder, creates `.venv` if needed, installs dependencies if their imports fail, and starts the app. Python 3 must already be installed. If the launcher is not executable, run `chmod +x Launch.command` from this folder.
 
+## Build a macOS .app
+
+The same GUI can be packaged as a self-contained `Neon Archive.app` (no Python installation required on the target Mac):
+
+```sh
+./build_macos_app.sh
+open "dist/Neon Archive.app"
+```
+
+The script installs PyInstaller into `.venv`, bundles PySide6, `scraper.py`, `vbulletin.py`, and `Nasalization.otf`, applies an ad-hoc signature, and writes `dist/Neon-Archive-macOS-<arch>.zip`. The bundle is **arm64** when built on Apple Silicon and **x86_64** when built on an Intel Mac; build on the architecture you intend to distribute. It is not notarized, so a copy downloaded from the internet may need **System Settings → Privacy & Security → Open Anyway** or `xattr -dr com.apple.quarantine "/Applications/Neon Archive.app"`. For wider distribution, sign with an Apple Developer ID and notarize.
+
+The app stores archives and cookies outside the bundle (default destination `~/Downloads/Neon Archives`), so replacing the app does not affect saved archives.
+
 ## Archive a website
 
 1. Enter the website's final canonical URL, such as `https://example.com/`. The GUI adds `https://` if no scheme is supplied.

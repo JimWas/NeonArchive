@@ -17,6 +17,12 @@ from scraper import Mirror, Options
 from vbulletin import ForumArchive, ForumOptions
 
 
+def resource_path(name):
+    """Find bundled data in a normal checkout or a PyInstaller .app."""
+    base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+    return base / name
+
+
 class Matrix(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -73,7 +79,7 @@ class Window(QMainWindow):
         self.setWindowTitle('NEON ARCHIVE / Website Recovery System')
         self.resize(1180, 1000)
         self.setMinimumSize(1000, 900)
-        font_path = Path(__file__).with_name('Nasalization.otf')
+        font_path = resource_path('Nasalization.otf')
         font_id = QFontDatabase.addApplicationFont(str(font_path))
         families = QFontDatabase.applicationFontFamilies(font_id)
         self.display_font = families[0] if families else 'Arial'

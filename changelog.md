@@ -4,6 +4,14 @@ This log records changes present in this project. Dates describe local developme
 
 ## Unreleased
 
+### macOS .app packaging — 2026-12-13
+
+#### Added
+
+- `build_macos_app.sh` and `requirements-build.txt` to produce a self-contained, ad-hoc-signed `Neon Archive.app` and zip for the build architecture.
+- `resource_path()` so `Nasalization.otf` loads from either a source checkout or a PyInstaller bundle.
+- README and developer notes for building, running, and distributing the app.
+
 ### vBulletin forum archiver — 2026-12-13
 
 #### Added
