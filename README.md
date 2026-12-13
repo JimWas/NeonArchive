@@ -28,7 +28,7 @@ The same GUI can be packaged as a self-contained `Neon Archive.app` (no Python i
 open "dist/Neon Archive.app"
 ```
 
-The script installs PyInstaller into `.venv`, bundles PySide6, `scraper.py`, `vbulletin.py`, and `Nasalization.otf`, applies an ad-hoc signature, and writes `dist/Neon-Archive-macOS-<arch>.zip`. The bundle is **arm64** when built on Apple Silicon and **x86_64** when built on an Intel Mac; build on the architecture you intend to distribute. It is not notarized, so a copy downloaded from the internet may need **System Settings → Privacy & Security → Open Anyway** or `xattr -dr com.apple.quarantine "/Applications/Neon Archive.app"`. For wider distribution, sign with an Apple Developer ID and notarize.
+The script installs PyInstaller into `.venv`, bundles PySide6, `scraper.py`, `vbulletin.py`, and `Nasalization.otf`, applies an ad-hoc signature, and writes `dist/Neon-Archive-macOS-<arch>.zip` and `.dmg` (the DMG includes an Applications shortcut). The bundle is **arm64** when built on Apple Silicon and **x86_64** when built on an Intel Mac; build on the architecture you intend to distribute. It is not notarized, so a copy downloaded from the internet may need **System Settings → Privacy & Security → Open Anyway** or `xattr -dr com.apple.quarantine "/Applications/Neon Archive.app"`. For wider distribution, sign with an Apple Developer ID and notarize.
 
 The app stores archives and cookies outside the bundle (default destination `~/Downloads/Neon Archives`), so replacing the app does not affect saved archives.
 

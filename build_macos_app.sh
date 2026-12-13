@@ -27,7 +27,15 @@ codesign --force --deep --sign - 'dist/Neon Archive.app'
 ZIP="dist/Neon-Archive-macOS-$(uname -m).zip"
 ditto -c -k --keepParent 'dist/Neon Archive.app' "$ZIP"
 
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+ditto 'dist/Neon Archive.app' "$STAGE/Neon Archive.app"
+ln -s /Applications "$STAGE/Applications"
+DMG="dist/Neon-Archive-macOS-$(uname -m).dmg"
+hdiutil create -quiet -volname 'Neon Archive' -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+
 echo
 echo "Built: dist/Neon Archive.app"
 echo "Zip:   $ZIP"
+echo "DMG:   $DMG"
 echo 'Open it with: open "dist/Neon Archive.app"'
